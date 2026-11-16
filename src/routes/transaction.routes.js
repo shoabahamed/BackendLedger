@@ -1,6 +1,12 @@
 import express from "express";
-import { authMiddleware } from "../middlewares/auth.middleware.js";
-import { createTransaction } from "../controllers/transaction.controller.js";
+import {
+  authMiddleware,
+  systemUserMiddleware,
+} from "../middlewares/auth.middleware.js";
+import {
+  createTransaction,
+  createInitialFundsTransaction,
+} from "../controllers/transaction.controller.js";
 
 const routes = express.Router();
 
@@ -9,6 +15,12 @@ const routes = express.Router();
  * - Create a new transaction
  */
 
-transactionRoutes.post("/", authMiddleware, createTransaction);
+routes.post("/", authMiddleware, createTransaction);
+
+routes.post(
+  "/system/initial-funds",
+  systemUserMiddleware,
+  createInitialFundsTransaction,
+);
 
 export default routes;
