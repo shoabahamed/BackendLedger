@@ -2,6 +2,7 @@ import { transactionModel } from "../models/transaction.model.js";
 import { ledgerModel } from "../models/ledger.model.js";
 import * as emailService from "../services/email.service.js";
 import accountModel from "../models/account.model.js";
+import mongoose from "mongoose";
 /**
  * * - Create a new transaction
  * THE 10-STEP TRANSFER FLOW:
@@ -172,6 +173,72 @@ async function createInitialFundsTransaction(req, res) {
       message: "toAccount, amount and idempotencyKey are required",
     });
   }
+
+  const toUserAccount = await accountModel.findOne({
+    _id: toAccount,
+  });
+
+  if (!toUserAccount) {
+    return res.status(400).json({
+      message: "Invalid ToAccount",
+    });
+  }
+
+  const fromUserAccount = await accountModel.findOne({
+    user: req.user._id,
+  });
+
+  if (!fromUserAccount) {
+    return res.status(400).json({
+      message: "Invalid from account",
+    });
+  }
+
+  const session = await mongoose.startSession();
+  session.startTransaction();
+
+  const transaction = new transactionModel({
+    fromAccount: fromUserAccount._id,
+    toAccount,
+    amount,
+    idempotencyKey,
+    status: "PENDING",
+  });
+
+  const debitLedgerEntry = await ledgerModel.create(
+    [
+      {
+        account: fromUserAccount._id,
+        amount: amount,
+        transaction: transaction._id,
+        type: "DEBIT",
+      },
+    ],
+    { session },
+  );
+
+  const creditLedgerEntry = await ledgerModel.create(
+    [
+      {
+        account: toAccount,
+        amount: amount,
+        transaction: transaction._id,
+        type: "CREDIT",
+      },
+    ],
+    { session },
+  );
+
+  transaction.status = "COMPLETED";
+  await transaction.save({ session });
+
+  await session.commitTransaction();
+  session.endSession();
+
+  return res.status(201).json({
+    message: "intital fund transaction completed successfully",
+    transaction: transaction,
+  });
 }
 
 export { createTransaction, createInitialFundsTransaction };
