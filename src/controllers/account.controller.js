@@ -10,3 +10,11 @@ export const createAccountController = async (req, res) => {
     account,
   });
 };
+
+export const getUserAccountController = async (req, res) => {
+  const accounts = await accountModel.find({ user: req.user._id });
+
+  res.status(200).json({
+    accounts,
+  });
+};
