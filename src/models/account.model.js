@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { ledgerModel } from "./ledger.model.js";
 
 const accountSchema = new mongoose.Schema(
   {
@@ -36,12 +37,12 @@ accountSchema.methods.getBalance = async function () {
         _id: null,
         totalDebit: {
           $sum: {
-            $cond: [{ $eq: ["$type", "DEBIT"] }, "amount"],
+            $cond: [{ $eq: ["$type", "DEBIT"] }, "$amount", 0],
           },
         },
         totalCredit: {
           $sum: {
-            $cond: [{ $eq: ["$type", "CREDIT"] }, "amount"],
+            $cond: [{ $eq: ["$type", "CREDIT"] }, "$amount", 0],
           },
         },
       },
