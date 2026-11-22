@@ -1,7 +1,7 @@
 import userModel from "../models/user.model.js";
 import jwt from "jsonwebtoken";
 import * as emailService from "../services/email.service.js";
-
+import tokenBlackListModel from "../models/blackList.model.js";
 /**
  * - user register controller
  * - POST /api/auth/register
@@ -82,4 +82,22 @@ const userLoginController = async (req, res) => {
   });
 };
 
-export { userRegisterController, userLoginController };
+const userLogoutController = async (req, res) => {
+  const token = req.cookies.token || req.headers.authorization?.split(" ")[1];
+
+  if (!token) {
+    return res.staus(200).json({
+      message: "User logged out sucessfully",
+    });
+  }
+
+  res.clearCookie("token");
+
+  await tokenBlackListModel.create({
+    token: token,
+  });
+
+  res.status(200).json({ message: "User logged out sucessfully" });
+};
+
+export { userRegisterController, userLoginController, userLogoutController };

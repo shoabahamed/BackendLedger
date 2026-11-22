@@ -156,7 +156,7 @@ async function createTransaction(req, res) {
     transaction = await transactionModel.findOneAndUpdate(
       { _id: transaction._id },
       { status: "COMPLETED" },
-      { new: true, session },
+      { returnDocument: "after", session },
     );
 
     await session.commitTransaction();
