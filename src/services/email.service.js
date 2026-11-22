@@ -46,25 +46,20 @@ const sendRegistrationEmail = async (userEmail, name) => {
   await sendEmail(userEmail, subject, text, html);
 };
 
-async function sendTransactionEmail(userEmail, name, account, toAccount) {
+async function sendTransactionEmail(userEmail, name, amount, toAccount) {
   const subject = "Transaction successful";
   const text = `Hello ${name},\n\n Your transaction of $${amount} to account ${toAccount} was sucessfull`;
-  const html = `<p>Hello ${name},</p><p>Your transaction of $${amount} to account ${tpAccount} was successfull`;
+  const html = `<p>Hello ${name},</p><p>Your transaction of $${amount} to account ${toAccount} was successfull`;
 
-  await sendEmail(userEmail, subkect.text, html);
+  await sendEmail(userEmail, subject, text, html);
 }
 
-async function sendTransactionFailureEmail(
-  userEmail,
-  name,
-  account,
-  toAccount,
-) {
+async function sendTransactionFailureEmail(userEmail, name, amount, toAccount) {
   const subject = "Transaction Failed";
   const text = `Hello ${name},\n\n Your transaction of $${amount} to account ${toAccount} failed`;
-  const html = `<p>Hello ${name},</p><p>Your transaction of $${amount} to account ${tpAccount} failed`;
+  const html = `<p>Hello ${name},</p><p>Your transaction of $${amount} to account ${toAccount} failed`;
 
-  await sendEmail(userEmail, subkect.text, html);
+  await sendEmail(userEmail, subject, text, html);
 }
 
 export {

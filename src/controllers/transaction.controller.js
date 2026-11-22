@@ -55,7 +55,7 @@ async function createTransaction(req, res) {
   });
 
   if (isTransactionAlreadyExists) {
-    if (isTransactionAlreadyExists.staus === "COMPLETED") {
+    if (isTransactionAlreadyExists.status === "COMPLETED") {
       return res.status(200).json({
         message: "Transaction already processed",
         transaction: isTransactionAlreadyExists,
@@ -85,9 +85,12 @@ async function createTransaction(req, res) {
    * - 3. Check account status
    */
 
-  if (fromUserAccount.status !== "ACTIVE" || toUserAccount !== "ACTIVE") {
+  if (
+    fromUserAccount.status !== "ACTIVE" ||
+    toUserAccount.status !== "ACTIVE"
+  ) {
     return res.status(400).json({
-      message: "Both FromAccouhnt and toAccount must be active",
+      message: "Both FromAccount and toAccount must be active",
     });
   }
 
@@ -109,56 +112,67 @@ async function createTransaction(req, res) {
 
   const session = await mongoose.startSession();
   session.startTransaction();
+  let transaction;
+  try {
+    transaction = (
+      await transactionModel.create(
+        [
+          {
+            fromAccount,
+            toAccount,
+            amount,
+            idempotencyKey,
+            status: "PENDING",
+          },
+        ],
+        { session },
+      )
+    )[0];
 
-  const transaction = await transactionModel.create(
-    [
-      {
-        fromAccount,
-        toAccount,
-        amount,
-        idempotencyKey,
-        status: "PENDING",
-      },
-    ],
-    { session },
-  );
+    const debitLedgerEntry = await ledgerModel.create(
+      [
+        {
+          account: fromAccount,
+          amount: amount,
+          transaction: transaction._id,
+          type: "DEBIT",
+        },
+      ],
+      { session },
+    );
 
-  const debitLedgerEntry = await ledgerModel.create(
-    [
-      {
-        account: fromAccount,
-        amount: amount,
-        transaction: transaction._id,
-        type: "DEBIT",
-      },
-    ],
-    { session },
-  );
+    const creditLedgerEntry = await ledgerModel.create(
+      [
+        {
+          account: toAccount,
+          amount: amount,
+          transaction: transaction._id,
+          type: "CREDIT",
+        },
+      ],
+      { session },
+    );
 
-  const creditLedgerEntry = await ledgerModel.create(
-    [
-      {
-        account: toAccount,
-        amount: amount,
-        transaction: transaction._id,
-        type: "CREDIT",
-      },
-    ],
-    { session },
-  );
+    transaction = await transactionModel.findOneAndUpdate(
+      { _id: transaction._id },
+      { status: "COMPLETED" },
+      { new: true, session },
+    );
 
-  transaction.status = "COMPLETED";
-  await transaction.save({ session });
+    await session.commitTransaction();
+    session.endSession();
 
-  await session.commitTransaction();
-  session.endSession();
-
-  await emailService.sendTransactionEmail(
-    req.user.email,
-    req.user.name,
-    amount,
-    toAccount,
-  );
+    // await emailService.sendTransactionEmail(
+    //   req.user.email,
+    //   req.user.name,
+    //   amount,
+    //   toAccount,
+    // );
+  } catch (error) {
+    return res.status(400).json({
+      message: "Transaction pending due to some error please retry later",
+    });
+  }
 
   return res.status(201).json({
     message: "Transaction completed sucessfully",
