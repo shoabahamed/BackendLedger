@@ -29,7 +29,13 @@ async function createTransaction(req, res) {
   if (!fromAccount || !toAccount || !amount || !idempotencyKey) {
     return res.status(400).json({
       message:
-        "From Account, to Account, amound and idempotency key are rquired",
+        "From Account, to Account, amount and idempotency key are required",
+    });
+  }
+
+  if (fromAccount !== req.user._id) {
+    return res.status(403).json({
+      message: "Forbidden",
     });
   }
 
@@ -38,7 +44,7 @@ async function createTransaction(req, res) {
   });
 
   const toUserAccount = await accountModel.findOne({
-    _id: fromAccount,
+    _id: toAccount,
   });
 
   if (!fromUserAccount || !toUserAccount) {
@@ -76,7 +82,7 @@ async function createTransaction(req, res) {
 
     if (isTransactionAlreadyExists.status === "REVERSED") {
       return res.status(500).json({
-        message: "Transaction was reversed. Pleasy retry",
+        message: "Transaction was reversed. Please retry",
       });
     }
   }
@@ -169,13 +175,16 @@ async function createTransaction(req, res) {
     //   toAccount,
     // );
   } catch (error) {
+    await session.abortTransaction();
+    session.endSession();
+    console.error(error);
     return res.status(400).json({
       message: "Transaction pending due to some error please retry later",
     });
   }
 
   return res.status(201).json({
-    message: "Transaction completed sucessfully",
+    message: "Transaction completed successfully",
     transaction: transaction,
   });
 }
@@ -250,7 +259,7 @@ async function createInitialFundsTransaction(req, res) {
   session.endSession();
 
   return res.status(201).json({
-    message: "intital fund transaction completed successfully",
+    message: "tal fund transaction completed successfully",
     transaction: transaction,
   });
 }

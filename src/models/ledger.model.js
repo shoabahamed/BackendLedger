@@ -32,7 +32,7 @@ const ledgerSchema = new mongoose.Schema({
 
 function preventLedgerModification() {
   throw new Error(
-    "Ledger entries are imutable and can not be modified or deleted",
+    "Ledger entries are immutable and can not be modified or deleted",
   );
 }
 
@@ -42,8 +42,8 @@ ledgerSchema.pre("deleteOne", preventLedgerModification);
 ledgerSchema.pre("remove", preventLedgerModification);
 ledgerSchema.pre("deleteMany", preventLedgerModification);
 ledgerSchema.pre("updateMany", preventLedgerModification);
-ledgerSchema.pre("fineOneAndDelete", preventLedgerModification);
-ledgerSchema.pre("fineOneAndReplace", preventLedgerModification);
+ledgerSchema.pre("findOneAndDelete", preventLedgerModification);
+ledgerSchema.pre("findOneAndReplace", preventLedgerModification);
 
 const ledgerModel = mongoose.model("ledger", ledgerSchema);
 

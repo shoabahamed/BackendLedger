@@ -59,9 +59,9 @@ const userLoginController = async (req, res) => {
     });
   }
 
-  const isValidPasword = await user.comparePassword(password);
+  const isValidPassword = await user.comparePassword(password);
 
-  if (!isValidPasword) {
+  if (!isValidPassword) {
     return res.status(401).json({
       message: "Email or password is Invalid",
     });
@@ -86,7 +86,7 @@ const userLogoutController = async (req, res) => {
   const token = req.cookies.token || req.headers.authorization?.split(" ")[1];
 
   if (!token) {
-    return res.staus(200).json({
+    return res.status(200).json({
       message: "User logged out sucessfully",
     });
   }
@@ -97,7 +97,7 @@ const userLogoutController = async (req, res) => {
     token: token,
   });
 
-  res.status(200).json({ message: "User logged out sucessfully" });
+  res.status(200).json({ message: "User logged out successfully" });
 };
 
 export { userRegisterController, userLoginController, userLogoutController };
