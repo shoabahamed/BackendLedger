@@ -1,19 +1,28 @@
-import userModel from "../models/user.model.ts";
 import jwt from "jsonwebtoken";
 import * as emailService from "../services/email.service.ts";
-import tokenBlackListModel from "../models/blackList.model.ts";
 import type { Request, Response } from "express";
-
+import { users } from "../db/schema/user.schema.ts";
+import { db } from "../db/index.ts";
+import { eq } from "drizzle-orm";
+import bcrypt from "bcryptjs";
+import { createHash } from "node:crypto";
+import { revokedTokens } from "../db/schema/revoke-tokens.schema.ts";
+import { TokenPayload } from "../middlewares/auth.middleware.ts";
 /**
  * - user register controller
  * - POST /api/auth/register
  */
 const userRegisterController = async (req: Request, res: Response) => {
-  const { email, password, name } = req.body;
+  const { password, name } = req.body;
 
-  const isExists = await userModel.findOne({
-    email: email,
-  });
+  const email = req.body.email.trim().toLowerCase()
+
+
+  const [isExists] =  await db
+  .select({id: users.id})
+  .from(users)
+  .where(eq(users.email, email))
+  .limit(1)
 
   if (isExists) {
     return res.status(422).json({
@@ -22,23 +31,20 @@ const userRegisterController = async (req: Request, res: Response) => {
     });
   }
 
-  const user = await userModel.create({
-    email,
-    password,
-    name,
-  });
+  const passwordHash = await bcrypt.hash(password, 10)
 
-  const token = jwt.sign({ userId: user._id }, process.env.JWT_SECRET || '', {
+  const [user] = await db
+  .insert(users)
+  .values({email:email, password:passwordHash, name:name})
+  .returning({id: users.id, email: users.email, name:users.name})
+
+  const token = jwt.sign({ userId: user.id }, process.env.JWT_SECRET || '', {
     expiresIn: "3d",
   });
 
   res.cookie("token", token);
   res.status(201).json({
-    user: {
-      _id: user._id,
-      email: user.email,
-      name: user.name,
-    },
+    user: user,
     token,
   });
 
@@ -51,9 +57,14 @@ const userRegisterController = async (req: Request, res: Response) => {
  */
 
 const userLoginController = async (req: Request, res: Response) => {
-  const { email, password } = req.body;
+  const { password } = req.body;
+  const email = req.body.email.trim().toLowerCase()
 
-  const user = await userModel.findOne({ email }).select("+password");
+  const [user] = await db
+  .select({id: users.id, email: users.email, name: users.name, passwordHash:users.password})
+  .from(users)
+  .where(eq(users.email, email))
+  .limit(1)
 
   if (!user) {
     return res.status(401).json({
@@ -61,7 +72,9 @@ const userLoginController = async (req: Request, res: Response) => {
     });
   }
 
-  const isValidPassword = await user.comparePassword(password);
+  const isValidPassword = await bcrypt.compare(password, user.passwordHash);
+
+
 
   if (!isValidPassword) {
     return res.status(401).json({
@@ -69,14 +82,14 @@ const userLoginController = async (req: Request, res: Response) => {
     });
   }
 
-  const token = jwt.sign({ userId: user._id }, process.env.JWT_SECRET || '', {
+  const token = jwt.sign({ userId: user.id }, process.env.JWT_SECRET || '', {
     expiresIn: "3d",
   });
 
   res.cookie("token", token);
   res.status(200).json({
     user: {
-      _id: user._id,
+      id: user.id,
       email: user.email,
       name: user.name,
     },
@@ -95,9 +108,18 @@ const userLogoutController = async (req: Request, res: Response) => {
 
   res.clearCookie("token");
 
-  await tokenBlackListModel.create({
-    token: token,
-  });
+  
+  
+  const payload = jwt.decode(token) as TokenPayload;
+  const expiresAt = payload?.exp
+    ? new Date(payload.exp * 1000)
+    : new Date(Date.now() + 3 * 24 * 60 * 60 * 1000);
+
+  const tokenHash = createHash("sha256").update(token).digest("hex")
+
+    await db
+    .insert(revokedTokens)
+    .values({ tokenHash, expiresAt })
 
   res.status(200).json({ message: "User logged out successfully" });
 };

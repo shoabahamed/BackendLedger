@@ -1,8 +1,11 @@
-import userModel from "../models/user.model.ts";
 import jwt, {type JwtPayload} from "jsonwebtoken";
-import tokenBlackListModel from "../models/blackList.model.ts";
 
 import type { Request, Response, NextFunction } from "express";
+import { db } from "../db/index.ts";
+import { createHash } from "node:crypto";
+import { revokedTokens } from "../db/schema/revoke-tokens.schema.ts";
+import { eq } from "drizzle-orm";
+import { users } from "../db/schema/user.schema.ts";
 
 interface TokenPayload extends JwtPayload {
   userId: string;
@@ -17,23 +20,36 @@ async function authMiddleware(req: Request, res: Response, next: NextFunction) {
     });
   }
 
-  const isBlacklisted = await tokenBlackListModel.findOne({ token });
-
-  if (isBlacklisted) {
-    return res.status(401).json({
-      message: "Unauthorized access, token is invalid",
-    });
-  }
-
   try {
     const decoded = jwt.verify(token, process.env.JWT_SECRET || '') as TokenPayload;
 
-    const user = await userModel.findById(decoded.userId);
 
+    const tokenHash = createHash("sha256").update(token).digest("hex");
+  
+    const [revoked] = await db
+      .select({ id: revokedTokens })
+      .from(revokedTokens)
+      .where(eq(revokedTokens.tokenHash, tokenHash))
+      .limit(1);
+
+
+    if (revoked) {
+      return res.status(401).json({
+        message: "Unauthorized access, token is invalid",
+      });
+    }
+
+    const [user] = await db
+      .select({ id: users.id, email: users.email, name: users.name })
+      .from(users)
+      .where(eq(users.id, decoded.userId))
+      .limit(1);
+
+    
     if (!user) {
-  return res.status(401).json({
-    message: "Unauthorized access, token is invalid",
-  });
+      return res.status(401).json({
+        message: "Unauthorized access, token is invalid",
+    });
 }
     req.user = user;
 
@@ -54,18 +70,36 @@ async function systemUserMiddleware(req: Request, res: Response, next: NextFunct
     });
   }
 
-  const isBlacklisted = await tokenBlackListModel.findOne({ token });
 
-  if (isBlacklisted) {
-    return res.status(401).json({
-      message: "Unauthorized access, token is invalid",
-    });
-  }
 
   try {
     const decoded = jwt.verify(token, process.env.JWT_SECRET || '') as TokenPayload;
 
-    const user = await userModel.findById(decoded.userId).select("+systemUser");
+    const tokenHash = createHash("sha256").update(token).digest("hex");
+
+    const [revoked] = await db
+      .select({ id: revokedTokens.id })
+      .from(revokedTokens)
+      .where(eq(revokedTokens.tokenHash, tokenHash))
+      .limit(1);
+
+    if (revoked) {
+      return res.status(401).json({
+        message: "Unauthorized access, token is invalid",
+      });
+    }
+
+    const [user] = await db
+      .select({
+        id: users.id,
+        email: users.email,
+        name: users.name,
+        systemUser: users.systemUser,
+      })
+      .from(users)
+      .where(eq(users.id, decoded.userId))
+      .limit(1);
+
     
     if (!user) {
       return res.status(401).json({
@@ -88,4 +122,4 @@ async function systemUserMiddleware(req: Request, res: Response, next: NextFunct
     });
   }
 }
-export { authMiddleware, systemUserMiddleware };
+export { authMiddleware, systemUserMiddleware, TokenPayload };
