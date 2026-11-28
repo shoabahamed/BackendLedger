@@ -5,6 +5,8 @@ import {
   getUserAccountController,
   getAccountBalance,
 } from "../controllers/account.controller.ts";
+import { validate } from "../middlewares/validate.middleware.ts";
+import { accountIdParamsSchema } from "../validators/account.validator.ts";
 
 const router = express.Router();
 
@@ -26,6 +28,6 @@ router.get("/", authMiddleware, getUserAccountController);
  * - POST /api/accounts/balance/:accountId
  * - fetches current balance of the provided accountId
  */
-router.get("/balance/:accountId", authMiddleware, getAccountBalance);
+router.get("/balance/:accountId", authMiddleware,  validate({params: accountIdParamsSchema}), getAccountBalance);
 
 export default router;

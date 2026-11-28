@@ -4,7 +4,7 @@ import { transactions } from "./transaction.schema.ts";
 import { ledgerType } from "./enum.ts";
 import { sql } from "drizzle-orm";
 
-export const ledgerEntries = snakeCase.table("leger_entries", {
+export const ledgerEntries = snakeCase.table("legder_entries", {
   id: uuid().primaryKey().defaultRandom(),
     accountId: uuid()
       .notNull()

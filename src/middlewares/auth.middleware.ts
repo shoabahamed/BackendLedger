@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { revokedTokens } from "../db/schema/revoke-tokens.schema.ts";
 import { eq } from "drizzle-orm";
 import { users } from "../db/schema/user.schema.ts";
+import { env } from "../config/env.ts";
 
 interface TokenPayload extends JwtPayload {
   userId: string;
@@ -21,7 +22,7 @@ async function authMiddleware(req: Request, res: Response, next: NextFunction) {
   }
 
   try {
-    const decoded = jwt.verify(token, process.env.JWT_SECRET || '') as TokenPayload;
+    const decoded = jwt.verify(token, env.JWT_SECRET) as TokenPayload;
 
 
     const tokenHash = createHash("sha256").update(token).digest("hex");
@@ -73,7 +74,7 @@ async function systemUserMiddleware(req: Request, res: Response, next: NextFunct
 
 
   try {
-    const decoded = jwt.verify(token, process.env.JWT_SECRET || '') as TokenPayload;
+    const decoded = jwt.verify(token, env.JWT_SECRET) as TokenPayload;
 
     const tokenHash = createHash("sha256").update(token).digest("hex");
 

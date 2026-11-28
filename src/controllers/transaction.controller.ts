@@ -1,13 +1,17 @@
 import * as emailService from "../services/email.service.ts";
 import { getUser } from "../utils/getUser.ts";
 
-import type { Request, Response } from "express";
+import type { NextFunction, Request, Response } from "express";
 import { db } from "../db/index.ts";
 import { accounts } from "../db/schema/account.schema.ts";
 import { eq } from "drizzle-orm";
 import { Transaction, transactions } from "../db/schema/transaction.schema.ts";
 import { getBalance } from "../services/ledger.service.ts";
 import { ledgerEntries } from "../db/schema/ledger.schema.ts";
+import type {
+  CreateTransactionBody,
+  InitialFundsBody,
+} from "../validators/transaction.validator.ts";
 
 /**
  * * - Create a new transaction
@@ -26,21 +30,14 @@ import { ledgerEntries } from "../db/schema/ledger.schema.ts";
 
 // TODO: I feel like one thing is missing as it does not check whether the person who want to send money is the logged in user or not
 
-async function createTransaction(req: Request, res: Response) {
+async function createTransaction(req: Request, res: Response, next: NextFunction) {
   const user = getUser(req);
 
 
-  const { fromAccount, toAccount, amount, idempotencyKey } = req.body;
+  const { fromAccount, toAccount, amount, idempotencyKey } =
+    req.body as CreateTransactionBody;
 
-  /**
-   * - Validate User Input Request
-   */
-  if (!fromAccount || !toAccount || !amount || !idempotencyKey) {
-    return res.status(400).json({
-      message:
-        "From Account, to Account, amount and idempotency key are required",
-    });
-  }
+  
 
  
 
@@ -53,10 +50,15 @@ async function createTransaction(req: Request, res: Response) {
   const [fromUserAccount] = await db
   .select()
   .from(accounts)
-  .where(eq(accounts.id, toAccount))
+  .where(eq(accounts.id, fromAccount))
   .limit(1)
 
 
+  if(fromUserAccount.userId !== user.id){
+        return res.status(403).json({
+      message: "Forbidden",
+    });
+  }
 
     const [toUserAccount] = await db
   .select()
@@ -64,6 +66,7 @@ async function createTransaction(req: Request, res: Response) {
   .where(eq(accounts.id, toAccount)).limit(1)
 
 
+  
 
   if (!fromUserAccount || !toUserAccount) {
     return res.status(400).json({
@@ -196,11 +199,14 @@ async function createTransaction(req: Request, res: Response) {
   });
 }
 
-async function createInitialFundsTransaction(req: Request, res: Response) {
+async function createInitialFundsTransaction(req: Request, res: Response, next: NextFunction) {
   try{
       const user = getUser(req);
 
-  const { toAccount, amount, idempotencyKey } = req.body;
+ const { toAccount, amount, idempotencyKey } =
+  req.body as InitialFundsBody;
+
+
   if (!toAccount || !amount || !idempotencyKey) {
     return res.status(400).json({
       message: "toAccount, amount and idempotencyKey are required",
@@ -276,7 +282,7 @@ async function createInitialFundsTransaction(req: Request, res: Response) {
   });
   }catch (error: any) {
   console.error(error.cause ?? error);
-  // ...
+  next(error)
 }
 
 }

@@ -1,13 +1,14 @@
 import nodemailer from "nodemailer";
+import { env } from "../config/env.ts";
 
 const transporter = nodemailer.createTransport({
   service: "gmail",
   auth: {
     type: "OAuth2",
-    user: process.env.EMAIL_USER,
-    clientId: process.env.CLIENT_ID,
-    clientSecret: process.env.CLIENT_SECRET,
-    refreshToken: process.env.REFRESH_TOKEN,
+    user:env.EMAIL_USER,
+    clientId:env.CLIENT_ID,
+    clientSecret:env.CLIENT_SECRET,
+    refreshToken:env.REFRESH_TOKEN,
   },
 });
 
@@ -22,7 +23,7 @@ transporter.verify()
 const sendEmail = async (to: string, subject: string, text: string, html: string) => {
   try {
     const info = await transporter.sendMail({
-      from: `"Your Name" <${process.env.EMAIL_USER}>`, // sender address
+      from: `"Your Name" <${env.EMAIL_USER}>`, // sender address
       to, // list of receivers
       subject, // Subject line
       text, // plain text body

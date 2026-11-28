@@ -4,7 +4,7 @@ import { accounts } from "../db/schema/account.schema.ts";
 import { db } from "../db/index.ts";
 import { and, eq } from "drizzle-orm";
 import { getBalance } from "../services/ledger.service.ts";
-
+import type { AccountIdParams } from "../validators/account.validator.ts";
 
 export const createAccountController = async (req: Request, res: Response) => {
   const user = getUser(req);
@@ -33,7 +33,8 @@ export const getUserAccountController = async (req: Request, res: Response) => {
 };
 
 export const getAccountBalance = async (req: Request, res: Response) => {
-  const  accountId  = req.params.accountId as string;
+  const { accountId } = req.params as AccountIdParams;
+  
   const user = getUser(req);
 
 

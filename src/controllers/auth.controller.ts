@@ -1,6 +1,6 @@
 import jwt from "jsonwebtoken";
 import * as emailService from "../services/email.service.ts";
-import type { Request, Response } from "express";
+import type { NextFunction, Request, Response } from "express";
 import { users } from "../db/schema/user.schema.ts";
 import { db } from "../db/index.ts";
 import { eq } from "drizzle-orm";
@@ -8,15 +8,14 @@ import bcrypt from "bcryptjs";
 import { createHash } from "node:crypto";
 import { revokedTokens } from "../db/schema/revoke-tokens.schema.ts";
 import { TokenPayload } from "../middlewares/auth.middleware.ts";
+import { env } from "../config/env.ts";
+import { RegisterBody, LoginBody } from "../validators/auth.validator.ts";
 /**
  * - user register controller
  * - POST /api/auth/register
  */
 const userRegisterController = async (req: Request, res: Response) => {
-  const { password, name } = req.body;
-
-  const email = req.body.email.trim().toLowerCase()
-
+  const { email, password, name } = req.body as RegisterBody;
 
   const [isExists] =  await db
   .select({id: users.id})
@@ -38,7 +37,7 @@ const userRegisterController = async (req: Request, res: Response) => {
   .values({email:email, password:passwordHash, name:name})
   .returning({id: users.id, email: users.email, name:users.name})
 
-  const token = jwt.sign({ userId: user.id }, process.env.JWT_SECRET || '', {
+  const token = jwt.sign({ userId: user.id }, env.JWT_SECRET, {
     expiresIn: "3d",
   });
 
@@ -57,8 +56,8 @@ const userRegisterController = async (req: Request, res: Response) => {
  */
 
 const userLoginController = async (req: Request, res: Response) => {
-  const { password } = req.body;
-  const email = req.body.email.trim().toLowerCase()
+const { email, password } = req.body as LoginBody;
+
 
   const [user] = await db
   .select({id: users.id, email: users.email, name: users.name, passwordHash:users.password})
@@ -82,7 +81,7 @@ const userLoginController = async (req: Request, res: Response) => {
     });
   }
 
-  const token = jwt.sign({ userId: user.id }, process.env.JWT_SECRET || '', {
+  const token = jwt.sign({ userId: user.id }, env.JWT_SECRET, {
     expiresIn: "3d",
   });
 
@@ -97,8 +96,9 @@ const userLoginController = async (req: Request, res: Response) => {
   });
 };
 
-const userLogoutController = async (req: Request, res: Response) => {
-  const token = req.cookies.token || req.headers.authorization?.split(" ")[1];
+const userLogoutController = async (req: Request, res: Response, next: NextFunction) => {
+  try{
+ const token = req.cookies.token || req.headers.authorization?.split(" ")[1];
 
   if (!token) {
     return res.status(200).json({
@@ -122,6 +122,11 @@ const userLogoutController = async (req: Request, res: Response) => {
     .values({ tokenHash, expiresAt })
 
   res.status(200).json({ message: "User logged out successfully" });
+  }catch(error){
+    res.status(500)
+    next(error)
+  }
+ 
 };
 
 export { userRegisterController, userLoginController, userLogoutController };
