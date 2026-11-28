@@ -1,9 +1,9 @@
-import type { UserDocument } from "../models/user.model.ts";
+import { AuthUser } from "../db/schema/user.schema.ts";
 
 declare global {
   namespace Express {
     interface Request {
-      user?: UserDocument;
+      user?: AuthUser;
     }
   }
 }

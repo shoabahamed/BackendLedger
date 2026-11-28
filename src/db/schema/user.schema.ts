@@ -12,3 +12,4 @@ export const users = snakeCase.table("users", {
 
 export type User = typeof users.$inferSelect
 export type NewUser = typeof users.$inferInsert
+export type AuthUser = Pick<User, "id" | "email" | "name" | "systemUser">;
