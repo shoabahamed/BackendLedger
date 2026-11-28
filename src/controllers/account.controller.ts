@@ -5,6 +5,7 @@ import { db } from "../db/index.ts";
 import { and, eq } from "drizzle-orm";
 import { getBalance } from "../services/ledger.service.ts";
 import type { AccountIdParams } from "../validators/account.validator.ts";
+import { AppError } from "../utils/AppError.ts";
 
 export const createAccountController = async (req: Request, res: Response) => {
   const user = getUser(req);
@@ -45,12 +46,11 @@ export const getAccountBalance = async (req: Request, res: Response) => {
     .limit(1);
 
   
-  if (!account) {
-    return res.status(404).json({
-      message: "Account not found",
-    });
-  }
 
+  if (!account) {
+    throw new AppError("Account not found", 404);
+  }
+  
   const balance = await getBalance(accountId);
 
   return res.status(200).json({

@@ -7,120 +7,99 @@ import { revokedTokens } from "../db/schema/revoke-tokens.schema.ts";
 import { eq } from "drizzle-orm";
 import { users } from "../db/schema/user.schema.ts";
 import { env } from "../config/env.ts";
+import { AppError } from "../utils/AppError.ts";
 
-interface TokenPayload extends JwtPayload {
+export interface TokenPayload extends JwtPayload {
   userId: string;
 }
 
-async function authMiddleware(req: Request, res: Response, next: NextFunction) {
-  const token = req.cookies.token || req.headers.authorization?.split(" ")[1];
-
-  if (!token) {
-    return res.status(401).json({
-      message: "Unauthorized access, token is missing",
-    });
+function extractToken(req: Request): string | undefined {
+  if (typeof req.cookies?.token === "string" && req.cookies.token) {
+    return req.cookies.token;
   }
 
-  try {
-    const decoded = jwt.verify(token, env.JWT_SECRET) as TokenPayload;
+  const authHeader = req.headers.authorization;
+  if (authHeader?.startsWith("Bearer ")) {
+    return authHeader.slice(7).trim() || undefined;
+  }
+
+  return undefined;
+}
 
 
-    const tokenHash = createHash("sha256").update(token).digest("hex");
+async function authenticateRequest(req: Request) {
+ const token = extractToken(req);
+
+    if (!token) {
+    throw new AppError("Unauthorized access, token is missing", 401);
+  }
   
-    const [revoked] = await db
-      .select({ id: revokedTokens })
-      .from(revokedTokens)
-      .where(eq(revokedTokens.tokenHash, tokenHash))
-      .limit(1);
 
-
-    if (revoked) {
-      return res.status(401).json({
-        message: "Unauthorized access, token is invalid",
-      });
-    }
-
-    const [user] = await db
-      .select({ id: users.id, email: users.email, name: users.name })
-      .from(users)
-      .where(eq(users.id, decoded.userId))
-      .limit(1);
-
-    
-    if (!user) {
-      return res.status(401).json({
-        message: "Unauthorized access, token is invalid",
-    });
-}
-    req.user = user;
-
-    return next();
-  } catch (err) {
-    return res.status(401).json({
-      message: "Unauthorized access, token is invalid",
-    });
-  }
-}
-
-async function systemUserMiddleware(req: Request, res: Response, next: NextFunction) {
-  const token = req.cookies.token || req.headers.authorization?.split(" ")[1];
-
-  if (!token) {
-    return res.status(401).json({
-      message: "Unauthorized access, token is missing",
-    });
-  }
-
-
-
+  // ONLY wrap jwt.verify in try/catch — NOT the database queries below!
+  let decoded: TokenPayload;
   try {
-    const decoded = jwt.verify(token, env.JWT_SECRET) as TokenPayload;
-
-    const tokenHash = createHash("sha256").update(token).digest("hex");
-
-    const [revoked] = await db
-      .select({ id: revokedTokens.id })
-      .from(revokedTokens)
-      .where(eq(revokedTokens.tokenHash, tokenHash))
-      .limit(1);
-
-    if (revoked) {
-      return res.status(401).json({
-        message: "Unauthorized access, token is invalid",
-      });
+    const verified = jwt.verify(token, env.JWT_SECRET);
+    if (typeof verified === "string" || typeof verified.userId !== "string") {
+      throw new AppError("Unauthorized access, token is invalid", 401);
     }
-
-    const [user] = await db
-      .select({
-        id: users.id,
-        email: users.email,
-        name: users.name,
-        systemUser: users.systemUser,
-      })
-      .from(users)
-      .where(eq(users.id, decoded.userId))
-      .limit(1);
-
-    
-    if (!user) {
-      return res.status(401).json({
-        message: "Unauthorized access, token is invalid",
-      });
-    }
-
-    if (!user.systemUser) {
-      return res.status(403).json({
-        message: "Forbidden Access, not a system user",
-      });
-    }
-
-    req.user = user;
-
-    return next();
+    decoded = verified as TokenPayload;
   } catch (err) {
-    return res.status(401).json({
-      message: "Unauthorized access, token is invalid",
-    });
+    if (err instanceof AppError) throw err;
+    throw new AppError("Unauthorized access, token is invalid", 401);
   }
+
+  // DB queries run OUTSIDE try/catch so real DB outages become 500s, not fake 401s
+  const tokenHash = createHash("sha256").update(token).digest("hex");
+
+  const [revoked] = await db
+    .select({ id: revokedTokens.id })
+    .from(revokedTokens)
+    .where(eq(revokedTokens.tokenHash, tokenHash))
+    .limit(1);
+
+  if (revoked) {
+    throw new AppError("Unauthorized access, token is invalid", 401);
+  }
+
+  const [user] = await db
+    .select({
+      id: users.id,
+      email: users.email,
+      name: users.name,
+      systemUser: users.systemUser,
+    })
+    .from(users)
+    .where(eq(users.id, decoded.userId))
+    .limit(1);
+
+  if (!user) {
+    throw new AppError("Unauthorized access, token is invalid", 401);
+  }
+
+  return user;
+  
 }
-export { authMiddleware, systemUserMiddleware, TokenPayload };
+
+export async function authMiddleware(
+  req: Request,
+  _res: Response,
+  next: NextFunction,
+) {
+  req.user = await authenticateRequest(req);
+  next();
+}
+
+export async function systemUserMiddleware(
+  req: Request,
+  _res: Response,
+  next: NextFunction,
+) {
+  const user = await authenticateRequest(req);
+
+  if (!user.systemUser) {
+    throw new AppError("Forbidden access, not a system user", 403);
+  }
+
+  req.user = user;
+  next();
+}

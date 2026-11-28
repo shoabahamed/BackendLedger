@@ -4,7 +4,7 @@ import { getUser } from "../utils/getUser.ts";
 import type { NextFunction, Request, Response } from "express";
 import { db } from "../db/index.ts";
 import { accounts } from "../db/schema/account.schema.ts";
-import { eq } from "drizzle-orm";
+import { asc, eq, inArray, or } from "drizzle-orm";
 import { Transaction, transactions } from "../db/schema/transaction.schema.ts";
 import { getBalance } from "../services/ledger.service.ts";
 import { ledgerEntries } from "../db/schema/ledger.schema.ts";
@@ -12,170 +12,132 @@ import type {
   CreateTransactionBody,
   InitialFundsBody,
 } from "../validators/transaction.validator.ts";
+import { AppError } from "../utils/AppError.ts";
 
-/**
- * * - Create a new transaction
- * THE 10-STEP TRANSFER FLOW:
- *   * 1. Validate request
- *   * 2. Validate Idempotency Key
- *   * 3. Check Account Status
- *   * 4. Derive sender balance from ledger
- *   * 5. Create transaction (PENDING)
- *   * 6. Create DEBIT ledger from entry
- *   * 7. Create CREDIT ledger from entry
- *   * 8. Mark transaction COMPLETED
- *   * 9. Commit MongoDB session
- *   * 10. Send email notfication
- */
 
-// TODO: I feel like one thing is missing as it does not check whether the person who want to send money is the logged in user or not
-
-async function createTransaction(req: Request, res: Response, next: NextFunction) {
+async function createTransaction(req: Request, res: Response) {
   const user = getUser(req);
-
 
   const { fromAccount, toAccount, amount, idempotencyKey } =
     req.body as CreateTransactionBody;
 
-  
+    const result = await db.transaction(async (tx) => {
+            
+      // 1. Lock BOTH account rows in sorted ID order (prevents double-spend & deadlocks)
+      // basically it means if two person tries to access the below select command at the same time only one can access it as it becomes locked until the transaction fully finishes. same thing happens in normal update and delete operation where only one person can do the change at a time others must wait. person here is just analogy. person could be transaction or standalone query.
+      // without for(update) two transaction can read at the same time 
+      // sorting is done to prevent deadlock with createInitialFundsTransaction. It prevent deadlock with resource ordering
+      const lockedAccounts = await tx
+      .select()
+      .from(accounts)
+      .where(inArray(accounts.id, [fromAccount, toAccount]))
+      .orderBy(asc(accounts.id))
+      .for("update") // for(update) is the reason select query has been locked
 
- 
+   const fromUserAccount = lockedAccounts.find((a) => a.id === fromAccount);
+    const toUserAccount = lockedAccounts.find((a) => a.id === toAccount);
 
-  // if (fromAccount !== user._id) {
-  //   return res.status(403).json({
-  //     message: "Forbidden",
-  //   });
-  // }
-
-  const [fromUserAccount] = await db
-  .select()
-  .from(accounts)
-  .where(eq(accounts.id, fromAccount))
-  .limit(1)
-
-
-  if(fromUserAccount.userId !== user.id){
-        return res.status(403).json({
-      message: "Forbidden",
-    });
-  }
-
-    const [toUserAccount] = await db
-  .select()
-  .from(accounts)
-  .where(eq(accounts.id, toAccount)).limit(1)
-
-
-  
-
-  if (!fromUserAccount || !toUserAccount) {
-    return res.status(400).json({
-      message: "Invalid fromAccount or toAccount",
-    });
-  }
-
-  /**
-   * - 2. Validate idempotency key
-   */
-  const [isTransactionAlreadyExists] = await db
-  .select()
-  .from(transactions)
-  .where(eq(transactions.idempotencyKey, idempotencyKey))
-  .limit(1)
-
-
-  if (isTransactionAlreadyExists) {
-    if (isTransactionAlreadyExists.status === "COMPLETED") {
-      return res.status(200).json({
-        message: "Transaction already processed",
-        transaction: isTransactionAlreadyExists,
-      });
+    if (!fromUserAccount || !toUserAccount) {
+      throw new AppError("Invalid fromAccount or toAccount", 400);
     }
 
-    if (isTransactionAlreadyExists.status === "PENDING") {
-      return res.status(200).json({
-        message: "Transaction is processing",
-      });
+    if (fromUserAccount.userId !== user.id) {
+      throw new AppError("Forbidden", 403);
     }
 
-    if (isTransactionAlreadyExists.status === "FAILED") {
-      return res.status(500).json({
-        message: "Transaction Failed",
-      });
+     // 2. Check idempotency key INSIDE the transaction (safe against simultaneous retries too!)
+    const [existing] = await tx
+      .select()
+      .from(transactions)
+      .where(eq(transactions.idempotencyKey, idempotencyKey))
+      .limit(1);
+
+    if (existing) {
+      if (existing.fromAccountId !== fromAccount) {
+          throw new AppError("Idempotency key already used for another account", 409);
+  }
+      if (existing.status === "COMPLETED") {
+        return {
+          status: 200 as const,
+          message: "Transaction already processed",
+          transaction: existing,
+        };
+      }
+      if (existing.status === "PENDING") {
+        return {
+          status: 200 as const,
+          message: "Transaction is processing",
+        };
+      }
+      if (existing.status === "FAILED") {
+        throw new AppError("Transaction failed", 500);
+      }
+      if (existing.status === "REVERSED") {
+        throw new AppError("Transaction was reversed. Please retry", 500);
+      }
     }
 
-    if (isTransactionAlreadyExists.status === "REVERSED") {
-      return res.status(500).json({
-        message: "Transaction was reversed. Please retry",
-      });
+    
+    // 3. Check account status & currency while rows are locked
+    if (
+      fromUserAccount.status !== "ACTIVE" ||
+      toUserAccount.status !== "ACTIVE"
+    ) {
+      throw new AppError("Both fromAccount and toAccount must be active", 400);
     }
-  }
 
-  /**
-   * - 3. Check account status
-   */
+    if (fromUserAccount.currency !== toUserAccount.currency) {
+      throw new AppError("Account currencies must match", 400);
+    }
 
-  if (
-    fromUserAccount.status !== "ACTIVE" ||
-    toUserAccount.status !== "ACTIVE"
-  ) {
-    return res.status(400).json({
-      message: "Both FromAccount and toAccount must be active",
-    });
-  }
 
-  /**
-   * - 4. Check Sender Balance
-   */
+     // 4. Check balance using `tx` (inside the lock!)
+    const balance = await getBalance(fromUserAccount.id, tx);
 
-  const balance = await getBalance(fromUserAccount.id);
+    if (balance < amount) {
+      throw new AppError(
+        `Insufficient balance. Current balance is ${balance}. Requested amount is ${amount}`,
+        400,
+      );
+    }
+   // 5. Create transaction + ledger entries
+    const [created] = await tx
+      .insert(transactions)
+      .values({
+        fromAccountId: fromAccount,
+        toAccountId: toAccount,
+        amount,
+        idempotencyKey,
+        status: "PENDING",
+      })
+      .returning();
 
-  if (balance < amount) {
-    return res.status(400).json({
-      message: `Insufficient Balance. Current Balance is ${balance}. Requested amount is ${amount}`,
-    });
-  }
-
-  /**
-   * - 5. Create transaction Pending
-   */
-  
-  let transaction:Transaction
-  try {
-
-    transaction = await db.transaction(async (tx) => {
-            const [created] = await tx
-        .insert(transactions)
-        .values({
-          fromAccountId: fromAccount,
-          toAccountId: toAccount,
-          amount,
-          idempotencyKey,
-          status: "PENDING",
-        })
-        .returning();
-
-      await tx.insert(ledgerEntries).values({
+    await tx.insert(ledgerEntries).values([
+      {
         accountId: fromAccount,
         amount,
         transactionId: created.id,
         type: "DEBIT",
-      });
-
-      await tx.insert(ledgerEntries).values({
+      },
+      {
         accountId: toAccount,
         amount,
         transactionId: created.id,
         type: "CREDIT",
-      });
+      },
+    ]);
 
-            const [completed] = await tx
-        .update(transactions)
-        .set({ status: "COMPLETED" })
-        .where(eq(transactions.id, created.id))
-        .returning();
+    const [completed] = await tx
+      .update(transactions)
+      .set({ status: "COMPLETED" })
+      .where(eq(transactions.id, created.id))
+      .returning();
 
-        return completed;
+        return {
+  status: 201 as const,
+  message: "Transaction completed successfully",
+  transaction: completed,
+};
     })
 
 
@@ -185,62 +147,92 @@ async function createTransaction(req: Request, res: Response, next: NextFunction
     //   amount,
     //   toAccount,
     // );
-  } catch (error) {
-  
-    console.error(error);
-    return res.status(400).json({
-      message: "Transaction pending due to some error please retry later",
-    });
-  }
-
-  return res.status(201).json({
-    message: "Transaction completed successfully",
-    transaction: transaction,
-  });
+ 
+return res.status(result.status).json({
+  message: result.message,
+  ...(result.transaction && { transaction: result.transaction }),
+});
 }
 
-async function createInitialFundsTransaction(req: Request, res: Response, next: NextFunction) {
-  try{
+async function createInitialFundsTransaction(req: Request, res: Response) {
       const user = getUser(req);
 
  const { toAccount, amount, idempotencyKey } =
   req.body as InitialFundsBody;
+  
+  const result = await db.transaction(async (tx) => {
+  // 1. Lock both the system account and target account in sorted ID order
 
+    const lockedAccounts = await tx
+      .select()
+      .from(accounts)
+      .where(or(eq(accounts.id, toAccount), eq(accounts.userId, user.id)))
+      .orderBy(asc(accounts.id))
+      .for("update");
 
-  if (!toAccount || !amount || !idempotencyKey) {
-    return res.status(400).json({
-      message: "toAccount, amount and idempotencyKey are required",
-    });
-  }
+    const fromUserAccount = lockedAccounts.find((a) => a.userId === user.id);
+    const toUserAccount = lockedAccounts.find((a) => a.id === toAccount);
 
- const [toUserAccount] = await db
-    .select()
-    .from(accounts)
-    .where(eq(accounts.id, toAccount))
-    .limit(1);
+    if (!fromUserAccount) {
+      throw new AppError("System user has no account", 400);
+    }
 
+    if (!toUserAccount) {
+      throw new AppError("Invalid toAccount", 400);
+    }
 
-  if (!toUserAccount) {
-    return res.status(400).json({
-      message: "Invalid ToAccount",
-    });
-  }
+    // Zod couldn't check this because fromAccount comes from user.id, not req.body
+    if (fromUserAccount.id === toUserAccount.id) {
+      throw new AppError("fromAccount and toAccount must be different", 400);
+    }
 
-   const [fromUserAccount] = await db
-    .select()
-    .from(accounts)
-    .where(eq(accounts.userId, user.id))
-    .limit(1);
+    // 2. Check idempotency key inside the lock
+    const [existing] = await tx
+      .select()
+      .from(transactions)
+      .where(eq(transactions.idempotencyKey, idempotencyKey))
+      .limit(1);
 
+    if (existing) {
+      if (existing.fromAccountId !== fromUserAccount.id) {
+        throw new AppError("Idempotency key already used for another account", 409);
+      }
 
-  if (!fromUserAccount) {
-    return res.status(400).json({
-      message: "Invalid from account",
-    });
-  }
+      if (existing.status === "COMPLETED") {
+        return {
+          status: 200 as const,
+          message: "Transaction already processed",
+          transaction: existing,
+        };
+      }
+      if (existing.status === "PENDING") {
+        return {
+          status: 200 as const,
+          message: "Transaction is processing",
+        };
+      }
+      if (existing.status === "FAILED") {
+        throw new AppError("Transaction failed", 500);
+      }
+      if (existing.status === "REVERSED") {
+        throw new AppError("Transaction was reversed. Please retry", 500);
+      }
+    }
 
+    // 3. Check account status & currency
+    if (
+      fromUserAccount.status !== "ACTIVE" ||
+      toUserAccount.status !== "ACTIVE"
+    ) {
+      throw new AppError("Both fromAccount and toAccount must be active", 400);
+    }
 
-  const transaction = await db.transaction(async (tx) => {
+    if (fromUserAccount.currency !== toUserAccount.currency) {
+      throw new AppError("Account currencies must match", 400);
+    }
+
+    // 4. Create transaction + debit/credit ledger entries
+    // (No balance check here: system account funds the ledger by design)
     const [created] = await tx
       .insert(transactions)
       .values({
@@ -252,19 +244,20 @@ async function createInitialFundsTransaction(req: Request, res: Response, next: 
       })
       .returning();
 
-    await tx.insert(ledgerEntries).values({
-      accountId: fromUserAccount.id,
-      amount,
-      transactionId: created.id,
-      type: "DEBIT",
-    });
-
-    await tx.insert(ledgerEntries).values({
-      accountId: toAccount,
-      amount,
-      transactionId: created.id,
-      type: "CREDIT",
-    });
+    await tx.insert(ledgerEntries).values([
+      {
+        accountId: fromUserAccount.id,
+        amount,
+        transactionId: created.id,
+        type: "DEBIT",
+      },
+      {
+        accountId: toAccount,
+        amount,
+        transactionId: created.id,
+        type: "CREDIT",
+      },
+    ]);
 
     const [completed] = await tx
       .update(transactions)
@@ -272,18 +265,17 @@ async function createInitialFundsTransaction(req: Request, res: Response, next: 
       .where(eq(transactions.id, created.id))
       .returning();
 
-    return completed;
+    return {
+      status: 201 as const,
+      message: "Initial fund transaction completed successfully",
+      transaction: completed,
+    };
   });
 
-
-  return res.status(201).json({
-    message: "initial fund transaction completed successfully",
-    transaction: transaction,
+  return res.status(result.status).json({
+    message: result.message,
+    ...(result.transaction && { transaction: result.transaction }),
   });
-  }catch (error: any) {
-  console.error(error.cause ?? error);
-  next(error)
-}
 
 }
 

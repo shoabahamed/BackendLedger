@@ -10,6 +10,7 @@ import { revokedTokens } from "../db/schema/revoke-tokens.schema.ts";
 import { TokenPayload } from "../middlewares/auth.middleware.ts";
 import { env } from "../config/env.ts";
 import { RegisterBody, LoginBody } from "../validators/auth.validator.ts";
+import { AppError } from "../utils/AppError.ts";
 /**
  * - user register controller
  * - POST /api/auth/register
@@ -23,12 +24,12 @@ const userRegisterController = async (req: Request, res: Response) => {
   .where(eq(users.email, email))
   .limit(1)
 
+  
   if (isExists) {
-    return res.status(422).json({
-      message: "User already exists with this email",
-      status: "failed",
-    });
+    throw new AppError("User already exists with this email", 422);
   }
+  
+
 
   const passwordHash = await bcrypt.hash(password, 10)
 
@@ -65,20 +66,17 @@ const { email, password } = req.body as LoginBody;
   .where(eq(users.email, email))
   .limit(1)
 
-  if (!user) {
-    return res.status(401).json({
-      message: "Email or password is Invalid",
-    });
+   if (!user) {
+    throw new AppError("Email or password is invalid", 401);
   }
+
 
   const isValidPassword = await bcrypt.compare(password, user.passwordHash);
 
 
 
   if (!isValidPassword) {
-    return res.status(401).json({
-      message: "Email or password is Invalid",
-    });
+    throw new AppError("Email or password is invalid", 401);
   }
 
   const token = jwt.sign({ userId: user.id }, env.JWT_SECRET, {
@@ -97,14 +95,15 @@ const { email, password } = req.body as LoginBody;
 };
 
 const userLogoutController = async (req: Request, res: Response, next: NextFunction) => {
-  try{
+
  const token = req.cookies.token || req.headers.authorization?.split(" ")[1];
 
   if (!token) {
     return res.status(200).json({
-      message: "User logged out sucessfully",
+      message: "User logged out successfully",
     });
   }
+
 
   res.clearCookie("token");
 
@@ -122,11 +121,7 @@ const userLogoutController = async (req: Request, res: Response, next: NextFunct
     .values({ tokenHash, expiresAt })
 
   res.status(200).json({ message: "User logged out successfully" });
-  }catch(error){
-    res.status(500)
-    next(error)
-  }
- 
+  
 };
 
 export { userRegisterController, userLoginController, userLogoutController };

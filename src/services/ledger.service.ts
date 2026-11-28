@@ -2,8 +2,10 @@ import { eq, sql } from "drizzle-orm"
 import { db } from "../db/index.ts"
 import { ledgerEntries } from "../db/schema/ledger.schema.ts";
 
-export const getBalance = async (accountId: string) => {
- const [row] = await db
+type DbTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+export const getBalance = async (accountId: string, executor: typeof db | DbTransaction = db) => {
+ const [row] = await executor
     .select({
       balance: sql<number>`coalesce(sum(
         case when ${ledgerEntries.type} = 'CREDIT'

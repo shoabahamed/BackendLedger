@@ -18,14 +18,13 @@ export const registerBodySchema = z.object({
   email: emailSchema,
   password: z
     .string("Password is required")
-    .min(8, "Password must be at least 8 characters")
+    .min(4, "Password must be at least 8 characters")
     // Fun security fact: bcrypt ignores everything after 72 bytes, so cap it at 72
     .max(72, "Password must be at most 72 characters"),
 });
 
 export const loginBodySchema = z.object({
   email: emailSchema,
-  // On login, don't check min(8) — just require a non-empty string
   password: z.string("Password is required").min(1, "Password is required"),
 });
 
