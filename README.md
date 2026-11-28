@@ -1,4 +1,4 @@
-# BalanceBook - A Ledger API for money transfers
+# BalanceBook - Double-Entry Ledger API
 
 A backend API for managing user accounts and money transfers using a double-entry ledger. I built this to learn how real ledger systems handle balances, concurrent transfers, and data consistency in PostgreSQL — not just CRUD.
 
