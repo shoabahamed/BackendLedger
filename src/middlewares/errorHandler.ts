@@ -11,7 +11,7 @@ export const errorHandler = (
   res: Response,
   next: NextFunction
 ) => {
-  const isDev = env.NODE_ENV === "dev"
+  const isDev = env.NODE_ENV === "dev" || env.NODE_ENV === "test"
     if (err instanceof AppError) {
     res.status(err.statusCode).json({
       success: false,

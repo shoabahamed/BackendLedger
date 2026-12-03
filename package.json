@@ -4,14 +4,18 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "dev": "tsx watch src/server.ts",
+    "dev": "tsx watch --env-file=.env.dev src/server.ts",
+    "test": "tsx watch --env-file=.env.test src/server.ts",
     "typecheck": "tsc --noEmit",
     "build": "tsc",
-    "start": "node dist/src/server.js",
-    "db:generate": "drizzle-kit generate",
-    "db:migrate": "drizzle-kit migrate",
-    "db:push": "drizzle-kit push",
-    "db:studio": "drizzle-kit studio"
+    "start:dev": "node --env-file=.env.dev dist/src/server.js",
+    "start:test": "node --env-file=.env.test dist/src/server.js",
+    "db:push:dev": "cross-env DOTENV_CONFIG_PATH=.env.dev drizzle-kit push",
+    "db:push:test": "cross-env DOTENV_CONFIG_PATH=.env.test drizzle-kit push",
+    "db:migrate:dev": "cross-env DOTENV_CONFIG_PATH=.env.dev drizzle-kit migrate",
+    "db:migrate:test": "cross-env DOTENV_CONFIG_PATH=.env.test drizzle-kit migrate",
+    "db:studio:dev": "cross-env DOTENV_CONFIG_PATH=.env.dev drizzle-kit studio",
+    "db:studio:test": "cross-env DOTENV_CONFIG_PATH=.env.test drizzle-kit studio --port 4984"
   },
   "keywords": [],
   "author": "",
@@ -42,6 +46,7 @@
     "@types/node": "^26.6.6",
     "@types/nodemailer": "^8.0.2",
     "@types/pg": "^8.23.1",
+    "cross-env": "^10.1.0",
     "drizzle-kit": "1.0.0-rc.6",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2"
