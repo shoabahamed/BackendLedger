@@ -1,2 +1,4 @@
 node_modules/
 .env.*
+# Vitest reports and artifacts
+.vitest/
